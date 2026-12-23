@@ -19408,6 +19408,32 @@ var TV_TORRENT = (function () {
     return { start: start, end: end };
   }
 
+  // Leitura paralela para legendas: não substitui o leitor do vídeo nem move a janela de download.
+  function sideRead(s, start, end, res) {
+    var pos = start, closed = false, since = Date.now(), asked = {};
+    res.on('close', function () { closed = true; });
+    function next() {
+      if (closed || s.detached) return;
+      if (pos > end) return res.end();
+      var abs = s.file.offset + pos, i = Math.floor(abs / s.pieceLength);
+      if (s.store.present.indexOf(i) >= 0) {
+        return s.store.get(i, function (err, buf) {
+          if (err) return setTimeout(next, 300);
+          var off = abs - i * s.pieceLength;
+          var chunk = buf.slice(off, off + end - pos + 1);
+          pos += chunk.length;
+          since = Date.now();
+          res.write(chunk);
+          setTimeout(next, 0);
+        });
+      }
+      if (Date.now() - since > 55000) return res.destroy();
+      if (!asked[i]) { asked[i] = true; s.engine.select(i, i, 1, function () {}); }
+      setTimeout(next, 300);
+    }
+    next();
+  }
+
   function serve(req, res, id) {
     var session = sessions[id];
     if (!session) {
@@ -19440,6 +19466,8 @@ var TV_TORRENT = (function () {
     if (range) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + length;
     res.writeHead(range ? 206 : 200, headers);
     if (req.method === 'HEAD') return res.end();
+
+    if (/[?&]sub=1/.test(req.url)) return sideRead(session, start, end, res);
 
     var reader = session.open(start, end, res);
     res.on('close', function () {

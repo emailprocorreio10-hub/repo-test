@@ -11781,7 +11781,7 @@ function mkvSubs(url) {
   return { open: open, index: index, read: read };
 }
   function pickMkv() {
-    var url = mediaUrl, m = mkvSubs(url);
+    var url = mediaUrl, m = mkvSubs(url + (url.indexOf('?') < 0 ? '?' : '&') + 'sub=1');
     toast('Lendo o índice do MKV...');
     m.open().then(function (list) {
       if (!list.length) return toast('Nenhuma legenda de texto neste arquivo.');
