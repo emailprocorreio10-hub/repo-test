@@ -11746,7 +11746,7 @@ function mkvSubs(url) {
       return tracks;
     });
   }
-  function index(track) {
+  function index() {
     return whole(cuesAt, 65536).then(function (c) {
       var list = [];
       kids(c.b, c.e.start, c.e.end).forEach(function (cp) {
@@ -11754,46 +11754,50 @@ function mkvSubs(url) {
         kids(c.b, cp.start, cp.end).forEach(function (f) {
           if (f.id === 0xB3) time = num(c.b, f) * scale / 1e9;
           if (f.id !== 0xB7) return;
-          var o = {};
-          kids(c.b, f.start, f.end).forEach(function (g) { o[g.id] = num(c.b, g); });
-          if (o[0xF7] === track.n && o[0xF0] !== undefined) list.push({ time: time, cluster: seg + o[0xF1], rel: o[0xF0] });
+          kids(c.b, f.start, f.end).forEach(function (g) {
+            if (g.id === 0xF1) list.push({ time: time, pos: seg + num(c.b, g) });
+          });
         });
       });
-      if (!list.length) throw new Error('faixa sem índice de legendas');
+      if (!list.length) throw new Error('MKV sem posições no índice');
+      list.sort(function (a, b) { return a.time - b.time; });
       return list;
     });
   }
-  function read(track, c) {
-    heads[c.cluster] = heads[c.cluster] || get(c.cluster, 12).then(function (b) { return c.cluster + elem(b, 0).start; });
-    return heads[c.cluster].then(function (data) { return whole(data + c.rel, 2048); }).then(function (r) {
-      var b = r.b, block = r.e, dur = 3;
-      if (block.id === 0xA0) kids(b, r.e.start, r.e.end).forEach(function (f) {
-        if (f.id === 0xA1) block = f;
-        if (f.id === 0x9B) dur = num(b, f) * scale / 1e9;
+  // lê o trecho (cluster) inteiro que começa em pos e devolve as falas da faixa
+  function read(track, pos) {
+    return whole(pos, 16).then(function (r) {
+      var b = r.b, out = { cues: [], next: pos + r.e.end, time: 0, end: r.e.id !== 0x1F43B675 };
+      if (out.end) return out;
+      function block(e, dur) {
+        var t = vint(b, e.start), p = e.start + t.n;
+        if (t.v !== track.n) return;
+        var rel = b[p] * 256 + b[p + 1];
+        if (rel > 32767) rel -= 65536;
+        var start = out.time + rel * scale / 1e9;
+        var text = str(b, { start: p + 3, end: e.end });
+        if (/ASS|SSA/.test(track.codec)) text = text.split(',').slice(8).join(',');
+        text = text.replace(/\{[^}]*\\p[1-9][\s\S]*/, '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ').replace(/<[^>]*>/g, '').trim();
+        if (text) out.cues.push({ start: start, end: start + dur, text: text.replace(/</g, '&lt;') });
+      }
+      kids(b, r.e.start, r.e.end).forEach(function (f) {
+        if (f.id === 0xE7) out.time = num(b, f) * scale / 1e9;
+        if (f.id === 0xA3) block(f, 3);
+        if (f.id !== 0xA0) return;
+        var bl = null, dur = 3;
+        kids(b, f.start, f.end).forEach(function (g) {
+          if (g.id === 0xA1) bl = g;
+          if (g.id === 0x9B) dur = num(b, g) * scale / 1e9;
+        });
+        if (bl) block(bl, dur);
       });
-      var p = block.start + vint(b, block.start).n + 3;
-      var text = str(b, { start: p, end: block.end });
-      if (/ASS|SSA/.test(track.codec)) text = text.split(',').slice(8).join(',');
-      text = text.replace(/\{[^}]*\\p[1-9][\s\S]*/, '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ').replace(/<[^>]*>/g, '').trim();
-      return { start: c.time, end: c.time + dur, text: text.replace(/</g, '&lt;') };
+      return out;
     });
   }
   return { open: open, index: index, read: read };
 }
   function pickMkv() {
-    var origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(mediaUrl);
-    if (!origin || mediaUrl.indexOf('/torrent/') < 0) return openMkv();
-    var x = new XMLHttpRequest();
-    x.open('GET', origin[0] + '/api/info');
-    x.timeout = 5000;
-    x.onload = function () {
-      var info = {};
-      try { info = JSON.parse(x.responseText); } catch (e) {}
-      if (info.sub === 1) return openMkv();
-      toast('Serviço de torrent ANTIGO ainda rodando (porta ' + origin[0].split(':')[2] + ')', 10000);
-    };
-    x.onerror = x.ontimeout = function () { toast('Serviço de torrent não respondeu', 8000); };
-    x.send();
+    return openMkv();
   }
   function openMkv() {
     var url = mediaUrl, m = mkvSubs(url + (url.indexOf('?') < 0 ? '?' : '&') + 'sub=1');
@@ -11811,33 +11815,56 @@ function mkvSubs(url) {
     renderer.setOffset(0);
     var me = { kind: 'mkv' };
     currentSub = me;
-    toast('Carregando legenda...');
+    var secs = 0, url0 = url;
+    var wait = setInterval(function () {
+      if (currentSub !== me || mediaUrl !== url0) return clearInterval(wait);
+      secs += 2;
+      toast('Baixando o índice da legenda: ' + secs + 's (máx. 180s)', 2500);
+    }, 2000);
     m.index(track).then(function (list) {
-      toast('Índice lido: ' + list.length + ' falas', 6000);
-      var done = [], cues = [], busy = 0, warned = false;
+      clearInterval(wait);
+      var cues = [], seen = {}, pos = 0, reached = 0, last = -99, busy = false, done = false, warned = false;
       var timer = setInterval(function () {
         if (currentSub !== me || mediaUrl !== url) return clearInterval(timer);
         var now = videoEl.currentTime;
-        list.forEach(function (c, i) {
-          if (busy >= 3 || done[i] || c.time < now - 8 || c.time > now + 40) return;
-          done[i] = true;
-          busy++;
-          m.read(track, c).then(function (cue) {
-            busy--;
-            if (currentSub !== me || !cue.text) return;
-            cues.push(cue);
-            cues.sort(function (a, b) { return a.start - b.start; });
-            renderer.set(cues);
-            renderer.update(videoEl.currentTime);
-          }, function (e) {
-            busy--;
-            done[i] = false;
-            if (!warned) toast('MKV (fala): ' + e.message, 8000);
-            warned = true;
+        // começo ou pulo no vídeo: recomeça no trecho anterior à posição atual
+        if (!pos || now < last - 3 || now > reached + 10) {
+          var k = 0;
+          while (k + 1 < list.length && list[k + 1].time <= now - 2) k++;
+          pos = list[k].pos;
+          reached = list[k].time;
+          done = false;
+        }
+        last = now;
+        if (busy || done || reached > now + 20) return;
+        busy = true;
+        var at = pos;
+        m.read(track, at).then(function (r) {
+          busy = false;
+          if (currentSub !== me || pos !== at) return;
+          if (r.end) { done = true; return; }
+          pos = r.next;
+          reached = r.time;
+          var added = 0;
+          r.cues.forEach(function (c) {
+            var key = c.start + '|' + c.text;
+            if (seen[key]) return;
+            seen[key] = true;
+            cues.push(c);
+            added++;
           });
+          if (!added) return;
+          if (cues.length === added) toast('Legenda funcionando', 3000);
+          cues.sort(function (a, b) { return a.start - b.start; });
+          renderer.set(cues);
+          renderer.update(videoEl.currentTime);
+        }, function (e) {
+          busy = false;
+          if (!warned) toast('MKV (trecho): ' + e.message, 8000);
+          warned = true;
         });
-      }, 500);
-    }).catch(function (e) { toast('MKV (índice): ' + e.message, 12000); });
+      }, 300);
+    }).catch(function (e) { clearInterval(wait); toast('MKV (índice): ' + e.message, 12000); });
   }
   function selectAvText(index) {
     disableEmbeddedSubs();
