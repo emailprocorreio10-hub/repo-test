@@ -11781,6 +11781,21 @@ function mkvSubs(url) {
   return { open: open, index: index, read: read };
 }
   function pickMkv() {
+    var origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(mediaUrl);
+    if (!origin || mediaUrl.indexOf('/torrent/') < 0) return openMkv();
+    var x = new XMLHttpRequest();
+    x.open('GET', origin[0] + '/api/info');
+    x.timeout = 5000;
+    x.onload = function () {
+      var info = {};
+      try { info = JSON.parse(x.responseText); } catch (e) {}
+      if (info.sub === 1) return openMkv();
+      toast('Serviço de torrent ANTIGO ainda rodando (porta ' + origin[0].split(':')[2] + ')', 10000);
+    };
+    x.onerror = x.ontimeout = function () { toast('Serviço de torrent não respondeu', 8000); };
+    x.send();
+  }
+  function openMkv() {
     var url = mediaUrl, m = mkvSubs(url + (url.indexOf('?') < 0 ? '?' : '&') + 'sub=1');
     toast('Lendo o índice do MKV...');
     m.open().then(function (list) {

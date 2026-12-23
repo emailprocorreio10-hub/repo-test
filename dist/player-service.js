@@ -19952,7 +19952,7 @@ function handle(req, res) {
   if (url.pathname === '/api/info') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
     return send(res, 200, {
-      ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 3, proxy: 1,
+      sub: 1, ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 3, proxy: 1,
       torrent: PORT === 8097 && typeof TV_TORRENT !== 'undefined' && TV_TORRENT.supported() ? 1 : 0
     });
   }
