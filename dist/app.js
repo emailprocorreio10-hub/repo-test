@@ -7085,7 +7085,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/api/tvproxy.js
   var TTL_MS = 3e4;
-  var base = "http://127.0.0.1:8097";
+  var base = "http://127.0.0.1:8099";
   var checking = null;
   var launch = null;
   var status = {
@@ -7138,7 +7138,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function waitForTorrent(fallback) {
     var startedAt = Date.now();
     function poll2() {
-      return probe(8097).then(function (result) {
+      return probe(8099).then(function (result) {
         if (result && result.torrent) return result;
         if (Date.now() - startedAt >= 1e4) return result || fallback;
         return new Promise(function (resolve) {
@@ -7150,7 +7150,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function startPlayerService() {
     if (launch) return launch;
-    var m = (window.__KAI_BASE__ || "").match(/\/gh\/([\w.-]+\/(?:kai-turbo-tv|stremio-kai-tizen))@([a-f0-9]{40})\/dist\/$/);
+    var m = (window.__KAI_BASE__ || "").match(/\/gh\/([\w.-]+\/[\w.-]+)@([a-f0-9]{40})\/dist\/$/);
     if (!m || !/\/module\//.test(location.pathname) || typeof WebSocket === "undefined") return Promise.resolve(false);
     launch = new Promise(function (resolve) {
       var done = false;
@@ -7194,7 +7194,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function check(force) {
     if (!force && status.checkedAt && Date.now() - status.checkedAt < (status.ok ? TTL_MS : 5e3)) return Promise.resolve(status);
     if (checking) return checking;
-    var playerProbe = probe(8097);
+    var playerProbe = probe(8099);
     var legacyProbes = Promise.all([probe(8096), probe(8095)]);
     checking = playerProbe.then(function (player) {
       if (player && player.torrent) return player;
@@ -7281,7 +7281,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     set(PEER_KEY, all2);
   }
   function torrentResumed(url2) {
-    var match = /^(http:\/\/127\.0\.0\.1:8097)\/torrent\/([a-f0-9]{16})$/.exec(url2 || "");
+    var match = /^(http:\/\/127\.0\.0\.1:8099)\/torrent\/([a-f0-9]{16})$/.exec(url2 || "");
     if (!match) return Promise.resolve(false);
     return request2(match[1] + "/torrent-resumed/" + match[2], 2500).then(function (r) {
       return !!r;
@@ -7377,7 +7377,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
   }
   function torrentStats(url2) {
-    var match = /^(http:\/\/127\.0\.0\.1:8097)\/torrent\/([a-f0-9]{16})$/.exec(url2 || "");
+    var match = /^(http:\/\/127\.0\.0\.1:8099)\/torrent\/([a-f0-9]{16})$/.exec(url2 || "");
     if (!match) return Promise.resolve(null);
     return request2(match[1] + "/torrent-status/" + match[2], 2500).then(function (stats) {
       rememberTransfer(url2, stats);
