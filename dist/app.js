@@ -11671,7 +11671,7 @@ function mkvSubs(url) {
       var x = new XMLHttpRequest();
       x.open('GET', url);
       x.responseType = 'arraybuffer';
-      x.timeout = 60000;
+      x.timeout = 180000;
       x.setRequestHeader('Range', 'bytes=' + from + '-' + (from + len - 1));
       x.onload = function () { x.status === 206 ? ok(new Uint8Array(x.response)) : no(new Error('HTTP ' + x.status)); };
       x.onerror = x.ontimeout = function () { no(new Error('sem acesso ao arquivo')); };
@@ -11813,6 +11813,7 @@ function mkvSubs(url) {
     currentSub = me;
     toast('Carregando legenda...');
     m.index(track).then(function (list) {
+      toast('Índice lido: ' + list.length + ' falas', 6000);
       var done = [], cues = [], busy = 0, warned = false;
       var timer = setInterval(function () {
         if (currentSub !== me || mediaUrl !== url) return clearInterval(timer);
@@ -11831,12 +11832,12 @@ function mkvSubs(url) {
           }, function (e) {
             busy--;
             done[i] = false;
-            if (!warned) toast('MKV: ' + e.message, 6000);
+            if (!warned) toast('MKV (fala): ' + e.message, 8000);
             warned = true;
           });
         });
       }, 500);
-    }).catch(function (e) { toast('MKV: ' + e.message, 8000); });
+    }).catch(function (e) { toast('MKV (índice): ' + e.message, 12000); });
   }
   function selectAvText(index) {
     disableEmbeddedSubs();

@@ -19420,6 +19420,7 @@ var TV_TORRENT = (function () {
         return s.store.get(i, function (err, buf) {
           if (err) return setTimeout(next, 300);
           var off = abs - i * s.pieceLength;
+          if (asked[i]) s.engine.deselect(i, i, 2, noop);
           var chunk = buf.slice(off, off + end - pos + 1);
           pos += chunk.length;
           since = Date.now();
@@ -19427,8 +19428,12 @@ var TV_TORRENT = (function () {
           setTimeout(next, 0);
         });
       }
-      if (Date.now() - since > 55000) return res.destroy();
-      if (!asked[i]) { asked[i] = true; s.engine.select(i, i, 1, function () {}); }
+      if (Date.now() - since > 170000) return res.destroy();
+      if (!asked[i] || Date.now() - asked[i] > 5000) {
+        if (asked[i]) s.engine.deselect(i, i, 2, noop);
+        asked[i] = Date.now();
+        s.engine.select(i, i, 2, noop);
+      }
       setTimeout(next, 300);
     }
     next();
