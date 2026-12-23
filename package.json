@@ -31,7 +31,7 @@
     "url": "https://github.com/FeridunDuran/kai-turbo-tv.git"
   },
   "packageType": "app",
-  "appName": "Kai Turbo TV",
+  "appName": "Kai Turbo ASS",
   "appPath": "dist/index.html",
   "keys": [
     "MediaPlayPause",
