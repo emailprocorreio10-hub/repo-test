@@ -3,7 +3,7 @@
 // the latest commit and loads app.js/app.css pinned to it: a pinned jsDelivr copy is never stale.
 // Offline, slow or failing: the copy next to this file. Plain ES5: it runs before any polyfill.
 (function () {
-  var REPO = 'FeridunDuran/kai-turbo-tv';
+  var REPO = 'SEU-USUARIO/kai-turbo-tv'; // <-- TROQUE pelo seu usuário do GitHub
   var started = false;
 
   function start(base) {
@@ -33,10 +33,8 @@
   x.timeout = 4000;
   x.onload = function () {
     var sha = String(x.responseText || '').replace(/\s/g, '');
-    // Versão modificada: usa o app.js deste fork; o serviço de torrent continua vindo do original.
-    var upstream = x.status === 200 && /^[0-9a-f]{40}$/.test(sha) ? 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + sha + '/dist/' : '';
-    start('');
-    window.__KAI_BASE__ = upstream;
+    // Versão modificada: app e serviço vêm do seu fork.
+    start(x.status === 200 && /^[0-9a-f]{40}$/.test(sha) ? 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + sha + '/dist/' : '');
   };
   x.onerror = x.ontimeout = function () {
     start('');

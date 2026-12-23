@@ -7150,7 +7150,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function startPlayerService() {
     if (launch) return launch;
-    var m = (window.__KAI_BASE__ || "").match(/\/gh\/(FeridunDuran\/(?:kai-turbo-tv|stremio-kai-tizen))@([a-f0-9]{40})\/dist\/$/);
+    var m = (window.__KAI_BASE__ || "").match(/\/gh\/([\w.-]+\/(?:kai-turbo-tv|stremio-kai-tizen))@([a-f0-9]{40})\/dist\/$/);
     if (!m || !/\/module\//.test(location.pathname) || typeof WebSocket === "undefined") return Promise.resolve(false);
     launch = new Promise(function (resolve) {
       var done = false;
@@ -11664,6 +11664,165 @@ onstreamcompleted: active(function () {
         }));
       });
     }
+// Leitor de legendas de texto embutidas em MKV, por pedaços (HTTP Range), usando o índice Cues.
+function mkvSubs(url) {
+  function get(from, len) {
+    return new Promise(function (ok, no) {
+      var x = new XMLHttpRequest();
+      x.open('GET', url);
+      x.responseType = 'arraybuffer';
+      x.timeout = 60000;
+      x.setRequestHeader('Range', 'bytes=' + from + '-' + (from + len - 1));
+      x.onload = function () { x.status === 206 ? ok(new Uint8Array(x.response)) : no(new Error('HTTP ' + x.status)); };
+      x.onerror = x.ontimeout = function () { no(new Error('sem acesso ao arquivo')); };
+      x.send();
+    });
+  }
+  function vint(b, p, keep) {
+    var n = 1, m = 128;
+    while (n <= 8 && !(b[p] & m)) { n++; m >>= 1; }
+    var v = keep ? b[p] : b[p] & (m - 1);
+    for (var i = 1; i < n; i++) v = v * 256 + b[p + i];
+    return { v: v, n: n };
+  }
+  function elem(b, p) {
+    var id = vint(b, p, true), s = vint(b, p + id.n);
+    return { id: id.v, start: p + id.n + s.n, size: s.v, end: p + id.n + s.n + s.v };
+  }
+  function kids(b, from, to) {
+    var out = [];
+    to = Math.min(to, b.length);
+    while (from < to - 1) { var e = elem(b, from); out.push(e); from = e.end; }
+    return out;
+  }
+  function num(b, e) { var v = 0; for (var i = e.start; i < e.end; i++) v = v * 256 + b[i]; return v; }
+  function str(b, e) {
+    var s = '';
+    for (var i = e.start; i < e.end; i++) s += '%' + (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    try { return decodeURIComponent(s).replace(/\0+$/, ''); } catch (err) { return ''; }
+  }
+  // lê um elemento inteiro que começa na posição absoluta pos
+  function whole(pos, guess) {
+    return get(pos, guess).then(function (b) {
+      var e = elem(b, 0);
+      return e.end <= b.length ? { b: b, e: e } : get(pos, e.end).then(function (c) { return { b: c, e: e }; });
+    });
+  }
+  var seg = 0, scale = 1000000, tracks = [], cuesAt = 0, heads = {};
+  function open() {
+    return get(0, 65536).then(function (b) {
+      var s = elem(b, elem(b, 0).end);
+      if (s.id !== 0x18538067) throw new Error('não é um MKV');
+      seg = s.start;
+      var tracksAt = 0, p = seg;
+      while (p < b.length - 12) {
+        var e = elem(b, p);
+        if (e.id === 0x1F43B675) break;
+        if (e.id === 0x114D9B74) kids(b, e.start, e.end).forEach(function (sk) {
+          var id = 0, at = 0;
+          kids(b, sk.start, sk.end).forEach(function (f) { if (f.id === 0x53AB) id = num(b, f); if (f.id === 0x53AC) at = num(b, f); });
+          if (id === 0x1C53BB6B) cuesAt = seg + at;
+          if (id === 0x1654AE6B) tracksAt = seg + at;
+        });
+        if (e.id === 0x1549A966) kids(b, e.start, e.end).forEach(function (f) { if (f.id === 0x2AD7B1) scale = num(b, f); });
+        if (e.id === 0x1654AE6B) tracksAt = p;
+        p = e.end;
+      }
+      if (!tracksAt || !cuesAt) throw new Error('MKV sem índice');
+      return whole(tracksAt, 16384);
+    }).then(function (t) {
+      kids(t.b, t.e.start, t.e.end).forEach(function (en) {
+        var tr = { lang: 'eng', name: '', codec: '', type: 0, packed: false };
+        kids(t.b, en.start, en.end).forEach(function (f) {
+          if (f.id === 0xD7) tr.n = num(t.b, f);
+          if (f.id === 0x83) tr.type = num(t.b, f);
+          if (f.id === 0x86) tr.codec = str(t.b, f);
+          if (f.id === 0x22B59C) tr.lang = str(t.b, f);
+          if (f.id === 0x536E) tr.name = str(t.b, f);
+          if (f.id === 0x6D80) tr.packed = true;
+        });
+        if (tr.type === 17 && /^S_TEXT/.test(tr.codec) && !tr.packed) tracks.push(tr);
+      });
+      return tracks;
+    });
+  }
+  function index(track) {
+    return whole(cuesAt, 65536).then(function (c) {
+      var list = [];
+      kids(c.b, c.e.start, c.e.end).forEach(function (cp) {
+        var time = 0;
+        kids(c.b, cp.start, cp.end).forEach(function (f) {
+          if (f.id === 0xB3) time = num(c.b, f) * scale / 1e9;
+          if (f.id !== 0xB7) return;
+          var o = {};
+          kids(c.b, f.start, f.end).forEach(function (g) { o[g.id] = num(c.b, g); });
+          if (o[0xF7] === track.n && o[0xF0] !== undefined) list.push({ time: time, cluster: seg + o[0xF1], rel: o[0xF0] });
+        });
+      });
+      if (!list.length) throw new Error('faixa sem índice de legendas');
+      return list;
+    });
+  }
+  function read(track, c) {
+    heads[c.cluster] = heads[c.cluster] || get(c.cluster, 12).then(function (b) { return c.cluster + elem(b, 0).start; });
+    return heads[c.cluster].then(function (data) { return whole(data + c.rel, 2048); }).then(function (r) {
+      var b = r.b, block = r.e, dur = 3;
+      if (block.id === 0xA0) kids(b, r.e.start, r.e.end).forEach(function (f) {
+        if (f.id === 0xA1) block = f;
+        if (f.id === 0x9B) dur = num(b, f) * scale / 1e9;
+      });
+      var p = block.start + vint(b, block.start).n + 3;
+      var text = str(b, { start: p, end: block.end });
+      if (/ASS|SSA/.test(track.codec)) text = text.split(',').slice(8).join(',');
+      text = text.replace(/\{[^}]*\\p[1-9][\s\S]*/, '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ').replace(/<[^>]*>/g, '').trim();
+      return { start: c.time, end: c.time + dur, text: text.replace(/</g, '&lt;') };
+    });
+  }
+  return { open: open, index: index, read: read };
+}
+  function pickMkv() {
+    var url = mediaUrl, m = mkvSubs(url);
+    toast('Lendo o índice do MKV...');
+    m.open().then(function (list) {
+      if (!list.length) return toast('Nenhuma legenda de texto neste arquivo.');
+      menu('Legendas do MKV', list.map(function (x, i) {
+        return { label: x.lang + ' ' + x.name, sub: x.codec, value: i };
+      }), { onPick: function (i) { startMkv(m, list[i], url); } });
+    }).catch(function (e) { toast('MKV: ' + e.message, 8000); });
+  }
+  function startMkv(m, track, url) {
+    disableEmbeddedSubs();
+    renderer.clear();
+    renderer.setOffset(0);
+    var me = { kind: 'mkv' };
+    currentSub = me;
+    toast('Carregando legenda...');
+    m.index(track).then(function (list) {
+      var done = [], cues = [], busy = 0, warned = false;
+      var timer = setInterval(function () {
+        if (currentSub !== me || mediaUrl !== url) return clearInterval(timer);
+        var now = videoEl.currentTime;
+        list.forEach(function (c, i) {
+          if (busy >= 3 || done[i] || c.time < now - 8 || c.time > now + 40) return;
+          done[i] = true;
+          busy++;
+          m.read(track, c).then(function (cue) {
+            busy--;
+            if (currentSub !== me || !cue.text) return;
+            cues.push(cue);
+            cues.sort(function (a, b) { return a.start - b.start; });
+            renderer.set(cues);
+            renderer.update(videoEl.currentTime);
+          }, function (e) {
+            busy--;
+            done[i] = false;
+            if (!warned) toast('MKV: ' + e.message, 6000);
+            warned = true;
+          });
+        });
+      }, 500);
+    }).catch(function (e) { toast('MKV: ' + e.message, 8000); });
+  }
   function selectAvText(index) {
     disableEmbeddedSubs();
     renderer.clear();
@@ -11784,6 +11943,7 @@ onstreamcompleted: active(function () {
     if (videoEl.playbackEngine === 'avplay') videoEl.textTracks().forEach(function (x, i) {
       opts2.push({ label: 'Embutida ' + (i + 1) + ' ' + x.lang, sub: 'Lida pela TV', value: { kind: 'av', index: x.index }, checked: currentSub.kind === 'av' && currentSub.index === x.index });
     });
+          opts2.push({ label: 'Legendas do arquivo MKV', sub: 'Leitor próprio (teste)', value: { kind: 'mkvpick' } });
           sorted.slice(0, 60).forEach(function (s) {
         return opts2.push({
           label: langName(s.lang),
@@ -11822,7 +11982,7 @@ onstreamcompleted: active(function () {
             currentSub = {
               kind: "off"
             };
-          } else if (v.kind === 'av') selectAvText(v.index);else if (v.kind === "embedded") selectEmbeddedSub(v.index);else if (v.kind === "addon") selectAddonSub(v.sub);else if (v.kind === "delay") delayMenu();else if (v.kind === "size") sizeMenu();
+          } else if (v.kind === 'mkvpick') pickMkv();else if (v.kind === 'av') selectAvText(v.index);else if (v.kind === "embedded") selectEmbeddedSub(v.index);else if (v.kind === "addon") selectAddonSub(v.sub);else if (v.kind === "delay") delayMenu();else if (v.kind === "size") sizeMenu();
         }
       });
     }
