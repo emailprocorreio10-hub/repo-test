@@ -9996,7 +9996,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             }
             emit("timeupdate");
           }),
-          onstreamcompleted: active(function () {
+          onsubtitlechange: function (dur, text) { if (el.textOn && el.subCb) el.subCb(dur, text); },
+onstreamcompleted: active(function () {
             ended = true;
             paused = true;
             emit("ended");
@@ -10152,13 +10153,31 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }
       api.setSelectTrack("AUDIO", tr.index);
     };
+  el.textOn = false;
+  el.textTracks = function () {
+    try {
+      return api.getTotalTrackInfo().filter(function (x) { return x.type === 'TEXT'; }).map(function (x) {
+        var e = {};
+        try { e = JSON.parse(x.extra_info || '{}'); } catch (err) {}
+        return { index: x.index, lang: e.track_lang || e.language || e.lang || '' };
+      });
+    } catch (err) { return []; }
+  };
+  el.selectText = function (index) {
+    try {
+      api.setSilentSubtitle(true);
+      api.setSelectTrack('TEXT', index);
+      el.textOn = true;
+      return true;
+    } catch (err) { return false; }
+  };
     el.dispose = stop2;
     return el;
   }
   function createVideo(doc) {
     var api = typeof window !== "undefined" && window.webapis && window.webapis.avplay;
     var modulePage = typeof location !== "undefined" && /\/module\//.test(location.pathname);
-    return !modulePage && api && typeof api.open === "function" && typeof api.prepareAsync === "function" ? createTizenVideo(api, doc) : createHlsVideo(doc);
+    return api && typeof api.open === "function" && typeof api.prepareAsync === "function" ? createTizenVideo(api, doc) : createHlsVideo(doc);
   }
 
   // src/js/views/player.js
@@ -11645,7 +11664,21 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }));
       });
     }
+  function selectAvText(index) {
+    disableEmbeddedSubs();
+    renderer.clear();
+    currentSub = { kind: 'av', index: index };
+    videoEl.subCb = function (dur, raw) {
+      var text = String(raw || '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ').replace(/<[^>]*>/g, '').trim();
+      var now = videoEl.currentTime;
+      if (!text) return renderer.clear();
+      renderer.set([{ start: now - 0.3, end: now + (dur > 0 ? dur / 1000 : 3), text: text.replace(/</g, '&lt;') }]);
+      renderer.update(now);
+    };
+    if (!videoEl.selectText(index)) toast('Falha ao ligar a legenda embutida');
+  }
     function disableEmbeddedSubs() {
+    videoEl.textOn = false;
       var id = mediaId();
       if (id && hasLuna() && currentSub.kind === "embedded" && !currentSub.extracted) {
         luna("luna://com.webos.media", "setSubtitleEnable", {
@@ -11748,7 +11781,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var ib = pref.indexOf(String(b.lang).toLowerCase());
         return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
       });
-      sorted.slice(0, 60).forEach(function (s) {
+    if (videoEl.playbackEngine === 'avplay') videoEl.textTracks().forEach(function (x, i) {
+      opts2.push({ label: 'Embutida ' + (i + 1) + ' ' + x.lang, sub: 'Lida pela TV', value: { kind: 'av', index: x.index }, checked: currentSub.kind === 'av' && currentSub.index === x.index });
+    });
+          sorted.slice(0, 60).forEach(function (s) {
         return opts2.push({
           label: langName(s.lang),
           sub: s.addon || "Addon",
@@ -11779,14 +11815,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       menu(t("Legendas"), opts2, {
         empty: addonSubs === null ? t("Carregando legendas...") : t("Nenhuma legenda."),
         onPick: function onPick(v) {
-          if (v.kind === "off" || v.kind === "embedded" || v.kind === "addon") autoDone.sub = true;
+          if (v.kind === "off" || v.kind === "embedded" || v.kind === 'av' || v.kind === "addon") autoDone.sub = true;
           if (v.kind === "off") {
             disableEmbeddedSubs();
             renderer.clear();
             currentSub = {
               kind: "off"
             };
-          } else if (v.kind === "embedded") selectEmbeddedSub(v.index);else if (v.kind === "addon") selectAddonSub(v.sub);else if (v.kind === "delay") delayMenu();else if (v.kind === "size") sizeMenu();
+          } else if (v.kind === 'av') selectAvText(v.index);else if (v.kind === "embedded") selectEmbeddedSub(v.index);else if (v.kind === "addon") selectAddonSub(v.sub);else if (v.kind === "delay") delayMenu();else if (v.kind === "size") sizeMenu();
         }
       });
     }

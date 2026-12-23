@@ -33,7 +33,10 @@
   x.timeout = 4000;
   x.onload = function () {
     var sha = String(x.responseText || '').replace(/\s/g, '');
-    start(x.status === 200 && /^[0-9a-f]{40}$/.test(sha) ? 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + sha + '/dist/' : '');
+    // Versão modificada: usa o app.js deste fork; o serviço de torrent continua vindo do original.
+    var upstream = x.status === 200 && /^[0-9a-f]{40}$/.test(sha) ? 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + sha + '/dist/' : '';
+    start('');
+    window.__KAI_BASE__ = upstream;
   };
   x.onerror = x.ontimeout = function () {
     start('');
